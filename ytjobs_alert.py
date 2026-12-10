@@ -30,29 +30,69 @@ def fetch_jobs():
         return json.load(r)["data"]
 
 
-def salary(j):
+# jobType sur ytjobs : 3 = Full-time (salaire annuel), 5 = Part-time (horaire), autre = par projet
+PERIOD = {"3": "/ an · Temps plein", "5": "/ h · Temps partiel"}
+
+
+def money(n):
+    return f"${n:,}".replace(",", " ")
+
+
+def salary_line(j):
     lo, hi = j.get("minSalary"), j.get("maxSalary")
-    if lo and hi:
-        return f"${lo}-${hi}"
-    return ""
+    period = PERIOD.get(str(j.get("jobType")), "/ projet")
+    if lo and hi and lo != hi:
+        amount = f"{money(lo)}–{money(hi)}"
+    elif lo or hi:
+        amount = money(lo or hi)
+    else:
+        kind = {"3": "Temps plein", "5": "Temps partiel"}.get(str(j.get("jobType")), "Par projet")
+        return f"💰 Budget non indiqué · {kind}"
+    return f"💰 {amount} {period}"
 
 
-def notify(job):
-    company = (job.get("company") or {}).get("name", "")
-    url = f"https://ytjobs.co/job/{job['id']}"
-    parts = [company, salary(job), job.get("locationType") or ""]
-    body = " · ".join(p for p in parts if p)
+def place_line(j):
+    place = j.get("locationType") or ""
+    country = (j.get("locationDetails") or {}).get("countryName") or j.get("location")
+    if country:
+        place += f" ({country})"
+    return f"🌍 {place}" if place else ""
+
+
+def channel_line(c):
+    name = c.get("name", "")
+    subs = c.get("abvSubscribers")
+    if c.get("type") == 0 and subs and subs != "0":
+        return f"📺 {name} · {subs} abonnés"
+    return f"🏢 {name}" if name else ""
+
+
+def publish(payload):
+    payload["topic"] = NTFY_TOPIC
     req = urllib.request.Request(
-        f"https://ntfy.sh/{NTFY_TOPIC}",
-        data=body.encode("utf-8"),
-        headers={
-            "Title": ("Nouvelle offre : " + job["jobTitle"]).encode("utf-8"),
-            "Click": url,
-            "Tags": "clapper",
-        },
+        "https://ntfy.sh/",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
         method="POST",
     )
     urllib.request.urlopen(req, timeout=30).read()
+
+
+def notify(job):
+    company = job.get("company") or {}
+    url = f"https://ytjobs.co/job/{job['id']}"
+    lines = [salary_line(job), place_line(job), channel_line(company)]
+    actions = [{"action": "view", "label": "Voir l'offre", "url": url}]
+    yt = company.get("ytLink") or ""
+    if company.get("type") == 0 and yt.rstrip("/").split("/")[-1] not in ("", "channel"):
+        actions.append({"action": "view", "label": "Chaîne YouTube", "url": yt})
+    publish({
+        "title": f"🎬 YT Jobs · {job['jobTitle']}",
+        "message": "\n".join(l for l in lines if l),
+        "click": url,
+        "priority": 4,
+        "actions": actions,
+    })
 
 
 def main():
@@ -84,6 +124,7 @@ def main():
 
 if __name__ == "__main__":
     if "--test" in sys.argv:
-        notify({"id": "", "jobTitle": "TEST - l'alerte fonctionne", "company": {"name": "YT Jobs alert"}})
+        # envoie la dernière offre réelle, pour voir le format
+        notify(fetch_jobs()[0])
     else:
         sys.exit(main())
