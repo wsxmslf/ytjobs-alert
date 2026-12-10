@@ -50,6 +50,24 @@ ONSITE = re.compile(
     r"\blocal (to|candidates|only)\b|\bnot remote\b|\bno remote\b|\bsur place\b",
     re.I,
 )
+# Poste qui demande de tourner / se déplacer : pas du montage 100 % à distance
+SHOOTING_TITLE = re.compile(
+    r"videograph|camera|shooter|photograph|content creator|director of photography|\bDP\b|"
+    r"cadreur|cam[ée]raman|vid[ée]aste|r[ée]alisateur",
+    re.I,
+)
+SHOOTING_TEXT = re.compile(
+    r"\btravel\b|\bon[\s-]?location\b|\bcapture\b|\bshoot(s|ing)?\b|\bfilm(ing)? (on|at|in)\b|"
+    r"\bcamera operat|\bvideograph|\bon set\b|\bd[ée]placements?\b|\btournages?\b",
+    re.I,
+)
+
+
+def remote_editing_only(title, text):
+    """Vrai seulement si rien n'indique du tournage, des déplacements ou du sur place."""
+    return not (SHOOTING_TITLE.search(title) or SHOOTING_TEXT.search(text) or ONSITE.search(f"{title} {text}"))
+
+
 MONEY = re.compile(
     r"(?:[$€£]\s?\d[\d,.\s]*k?|\d[\d,.]*\s?(?:k\s?)?(?:usd|eur|€|\$|dollars?|euros?))"
     r"(?:\s?(?:-|–|to|à)\s?[$€£]?\s?\d[\d,.]*k?\s?(?:usd|eur|€)?)?"
@@ -157,10 +175,11 @@ def ytjobs_payload(j):
 
 
 def src_ytjobs():
-    # Toutes les offres de cette catégorie sont du montage ; YT Jobs est déjà la source « remote »,
-    # on garde aussi l'hybride/sur place affiché clairement dans la notif (🌍).
+    # Toutes les offres de cette catégorie sont du montage ; on ne garde que le 100 % Remote
+    # (pas Hybrid / Onsite).
     for j in json.loads(http(YT_API))["data"]:
-        yield str(j["id"]), ytjobs_payload(j)  # clé sans préfixe (compatibilité)
+        remote = (j.get("locationType") or "").lower() == "remote"
+        yield str(j["id"]), (ytjobs_payload(j) if remote else None)  # clé sans préfixe (compatibilité)
 
 
 # ---------------------------------------------------------------- 🎥 ProductionHUB
@@ -174,7 +193,7 @@ def src_productionhub():
         text = f"{title} {cat} {desc}"
         # Le flux ne donne pas le lieu : on exige que l'annonce dise "remote" et rien de "sur place"
         ok = is_editing(desc, title) and re.search(r"\bremote\b|\bwork from home\b|\bWFH\b", text, re.I) \
-            and not ONSITE.search(text)
+            and remote_editing_only(title, f"{cat} {desc}")
         yield key, (notif(f"🎥 ProductionHUB · {clean(title)}",
                           [budget_from_text(desc), "🌍 Remote (mentionné dans l'annonce)",
                            f"🗂️ {clean(cat)}"], link) if ok else None)
@@ -186,7 +205,8 @@ def src_remoteok():
     data = json.loads(http("https://remoteok.com/api"))[1:]  # [0] = mentions légales
     for j in data:
         title = clean(j.get("position", ""))
-        ok = is_editing(clean(j.get("description", "")), title)
+        desc = clean(j.get("description", ""))
+        ok = is_editing(desc, title) and remote_editing_only(title, desc)
         lo, hi = j.get("salary_min") or 0, j.get("salary_max") or 0
         pay = f"💰 {money(lo)}–{money(hi)} / an" if lo and hi else "💰 Budget non indiqué"
         loc = j.get("location") or "partout"
@@ -235,7 +255,10 @@ def src_reddit():
             recruiting = (HIRING.search(head) and not FOR_HIRE.search(head)   # quelqu'un qui recrute
                           and not FOR_HIRE.search(body[:300]))                # pas un monteur qui se vend
             editing = EDITING.search(f"{title} {body}") and not NOT_EDITING.search(title)
-            ok = recruiting and editing and not ONSITE.search(f"{title} {body}") and not p.get("over_18")
+            # Sur Reddit, le créateur filme souvent lui-même ("I shoot, you edit") : on ne juge
+            # le tournage que sur le titre, et on exclut tout ce qui est sur place.
+            ok = (recruiting and editing and not SHOOTING_TITLE.search(title)
+                  and not ONSITE.search(f"{title} {body}") and not p.get("over_18"))
             link = "https://www.reddit.com" + p["permalink"]
             yield f"rd:{p['id']}", (notif(f"🟠 Reddit r/{p['subreddit']} · {clean(title, 120)}",
                                           [budget_from_text(f"{title} {body}"),
@@ -267,7 +290,8 @@ def src_francetravail():
                     {"Authorization": f"Bearer {tok}"})
         for o in (json.loads(body) if body.strip() else {}).get("resultats", []):
             title, desc = o.get("intitule", ""), o.get("description", "")
-            ok = is_editing(desc, title) and FT_REMOTE.search(f"{title} {desc}")
+            ok = (is_editing(desc, title) and FT_REMOTE.search(f"{title} {desc}")
+                  and remote_editing_only(title, desc))
             url = f"https://candidat.francetravail.fr/offres/recherche/detail/{o['id']}"
             sal = (o.get("salaire") or {}).get("libelle")
             yield f"ft:{o['id']}", (notif(f"🇫🇷 France Travail · {clean(title)}",
