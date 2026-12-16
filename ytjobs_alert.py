@@ -4,6 +4,7 @@ Sources :
   🎬 YT Jobs        https://ytjobs.co/job/search?role=video-editor   (API publique)
   🎥 ProductionHUB  https://www.productionhub.com/jobs               (flux RSS public)
   🌐 Remote OK      https://remoteok.com/remote-video-jobs           (API publique)
+  🎞️ videoeditor.jobs https://videoeditor.jobs/                       (page d'accueil, 100 % remote)
   🟠 Reddit         r/forhire, r/HireAnEditor, r/VideoEditorsForHire + recherche
                     (actif seulement si REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET sont fournis)
   🇫🇷 France Travail API offres d'emploi v2
@@ -301,8 +302,39 @@ def src_francetravail():
                                           url) if ok else None)
 
 
+# ---------------------------------------------------------------- 🎞️ videoeditor.jobs
+
+VEJ_ROW = re.compile(
+    r'<a href="(/jobs/[^"]+)"[^>]*class="t"[^>]*>(.*?)</a>.*?'
+    r'<span class="cn">(.*?)</span>.*?'
+    r'<div class="pay[^"]*">(.*?)</div>.*?'
+    r'mode-chip m-([a-z-]+)".*?'
+    r'<div class="where">(.*?)</div>',
+    re.S,
+)
+
+
+def src_videoeditorjobs():
+    page = http("https://videoeditor.jobs/", {"Accept": "text/html"})
+    for row in page.split('class="g row')[1:]:
+        m = VEJ_ROW.search(row[:4000])
+        if not m:
+            continue
+        path, title, company, pay, mode, where = m.groups()
+        title, company, pay = clean(title), clean(company), clean(pay)
+        where = clean(re.sub(r'<span class="wt">.*?</span>', "", where))
+        # Uniquement le 100 % remote, pas de tournage (UGC / drama IA gardés)
+        ok = mode == "remote" and not SHOOTING_TITLE.search(title)
+        url = "https://videoeditor.jobs" + path
+        yield f"vej:{path.rsplit('/', 1)[-1]}", (notif(
+            f"🎞️ videoeditor.jobs · {title}",
+            [f"💰 {pay}" if pay and pay != "—" else "💰 Budget non indiqué",
+             f"🌍 Remote · {where}" if where else "🌍 Remote",
+             f"🏢 {company}" if company else ""], url, 4) if ok else None)
+
+
 SOURCES = {"ytjobs": src_ytjobs, "ph": src_productionhub, "rok": src_remoteok,
-           "rd": src_reddit, "ft": src_francetravail}
+           "rd": src_reddit, "ft": src_francetravail, "vej": src_videoeditorjobs}
 
 
 # ---------------------------------------------------------------- boucle principale
