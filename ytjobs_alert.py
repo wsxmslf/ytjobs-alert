@@ -339,7 +339,22 @@ SOURCES = {"ytjobs": src_ytjobs, "ph": src_productionhub, "rok": src_remoteok,
 
 # ---------------------------------------------------------------- boucle principale
 
+def send_test(name):
+    """Envoie une vraie notif de test avec la première offre retenue de la source, sans toucher à l'état."""
+    for key, payload in SOURCES[name]() or []:
+        if payload:
+            payload["title"] = "🧪 TEST · " + payload["title"]
+            publish(payload)
+            log(f"[{name}] notif de test envoyée: {payload['title']}")
+            return 0
+    log(f"[{name}] test: aucune offre retenue")
+    return 1
+
+
 def main():
+    test = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--test=")]
+    if test:
+        return send_test(test[0])
     if not NTFY_TOPIC and not DRY_RUN:
         log("erreur: variable NTFY_TOPIC absente")
         return 1

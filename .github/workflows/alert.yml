@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "*/10 * * * *"   # toutes les 10 min (GitHub peut retarder de quelques minutes)
   workflow_dispatch:          # bouton "Run workflow" pour lancer à la main
+    inputs:
+      test_source:
+        description: "Envoyer une notif de test pour cette source (ex: vej), vide = vérif normale"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -28,7 +33,9 @@ jobs:
           REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
           FT_CLIENT_ID: ${{ secrets.FT_CLIENT_ID }}
           FT_CLIENT_SECRET: ${{ secrets.FT_CLIENT_SECRET }}
-        run: python ytjobs_alert.py
+          TEST_SOURCE: ${{ github.event.inputs.test_source }}
+        run: |
+          if [ -n "$TEST_SOURCE" ]; then python ytjobs_alert.py "--test=$TEST_SOURCE"; else python ytjobs_alert.py; fi
       - name: Sauvegarder les offres déjà vues
         run: |
           git config user.name "ytjobs-alert-bot"
